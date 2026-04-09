@@ -1,0 +1,28 @@
+════════════════════════════════════════════════════════════════════
+USSD PLATFORM - AFRICA'S TALKING CALLBACK URLs
+════════════════════════════════════════════════════════════════════
+
+⚠️  IMPORTANT: These URLs are temporary and will change when the
+    tunnel restarts. For production, use a fixed domain.
+
+════════════════════════════════════════════════════════════════════
+USSD CALLBACK URL
+════════════════════════════════════════════════════════════════════
+https://764faf91776c65b9-197-95-110-159.serveousercontent.com/v1/webhook/africastalking/ussd
+
+Settings:
+- Service Code: *384*14114#
+- Method: POST
+- Header: X-Application-ID: 550e8400-e29b-41d4-a716-446655440000
+
+════════════════════════════════════════════════════════════════════
+SMS INCOMING URL
+════════════════════════════════════════════════════════════════════
+https://764faf91776c65b9-197-95-110-159.serveousercontent.com/v1/webhook/africastalking/sms/incoming
+
+════════════════════════════════════════════════════════════════════
+WHATSAPP CALLBACK URL
+════════════════════════════════════════════════════════════════════
+https://764faf91776c65b9-197-95-110-159.serveousercontent.com/v1/webhook/africastalking/whatsapp
+
+════════════════════════════════════════════════════════════════════

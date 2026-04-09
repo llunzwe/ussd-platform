@@ -1,0 +1,123 @@
+[build-system]
+requires = ["poetry-core>=1.8.0"]
+build-backend = "poetry.core.masonry.api"
+
+[tool.poetry]
+name = "ussd-ledger-kernel"
+version = "2.0.0"
+description = "FastAPI kernel engine for USSD-based business applications"
+authors = ["Platform Team <platform@company.com>"]
+readme = "README.md"
+license = "Proprietary"
+packages = [{include = "ussd_ledger", from = "src"}]
+
+[tool.poetry.dependencies]
+python = "^3.11"
+# FastAPI and web framework
+fastapi = "^0.109.0"
+uvicorn = {extras = ["standard"], version = "^0.27.0"}
+python-multipart = "^0.0.6"
+
+# Database
+asyncpg = "^0.29.0"
+psycopg2-binary = "^2.9.9"
+alembic = "^1.13.1"
+
+# Cache and messaging
+redis = {extras = ["hiredis"], version = "^5.0.0"}
+kafka-python = "^2.0.2"
+aiokafka = "^0.9.0"
+
+# Configuration and validation
+pydantic = "^2.5.0"
+pydantic-settings = "^2.1.0"
+email-validator = "^2.1.0"
+
+# Security
+pyjwt = {extras = ["crypto"], version = "^2.8.0"}
+bcrypt = "^4.1.0"
+cryptography = "^42.0.0"
+python-jose = {extras = ["cryptography"], version = "^3.3.0"}
+passlib = {extras = ["bcrypt"], version = "^1.7.4"}
+
+# HTTP client
+httpx = "^0.26.0"
+aiohttp = "^3.9.0"
+
+# Observability
+structlog = "^24.1.0"
+prometheus-client = "^0.19.0"
+opentelemetry-api = "^1.22.0"
+opentelemetry-sdk = "^1.22.0"
+opentelemetry-instrumentation-fastapi = "^0.43b0"
+
+# Utilities
+python-dateutil = "^2.8.2"
+pytz = "^2024.1"
+tenacity = "^8.2.0"
+orjson = "^3.9.0"
+uuid6 = "^2024.1.0"
+
+# Internal dependency
+ussd-ledger-schema = { path = "../ledger-schema", develop = true }
+
+[tool.poetry.group.dev.dependencies]
+pytest = "^8.0.0"
+pytest-asyncio = "^0.23.0"
+pytest-cov = "^4.1.0"
+pytest-mock = "^3.12.0"
+pytest-xdist = "^3.5.0"
+httpx = "^0.26.0"
+respx = "^0.20.0"
+faker = "^22.0.0"
+factory-boy = "^3.3.0"
+
+# Code quality
+black = "^24.0.0"
+ruff = "^0.2.0"
+mypy = "^1.8.0"
+bandit = "^1.7.0"
+safety = "^3.0.0"
+
+# Documentation
+mkdocs = "^1.5.0"
+mkdocs-material = "^9.5.0"
+mkdocstrings = {extras = ["python"], version = "^0.24.0"}
+
+[tool.poetry.scripts]
+kernel-serve = "ussd_ledger.main:main"
+kernel-migrate = "ussd_ledger.scripts.migrate:main"
+kernel-seed = "ussd_ledger.scripts.seed:main"
+kernel-health = "ussd_ledger.scripts.health:main"
+
+[tool.black]
+line-length = 100
+target-version = ['py311', 'py312']
+include = '\.pyi?$'
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+
+[tool.ruff.lint]
+select = [
+    "E", "F", "I", "N", "W", "UP", "B", "C4", "SIM", "TCH", "PL"
+]
+ignore = ["E501"]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.ruff.lint.isort]
+known-first-party = ["ussd_ledger"]
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+warn_return_any = true
+warn_unused_configs = true
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
+addopts = "-v --tb=short"

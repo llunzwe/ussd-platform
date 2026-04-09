@@ -1,0 +1,62 @@
+version: '3.8'
+
+# USSD Platform - Test Environment
+# Usage: docker-compose -f docker-compose.test.yml up -d
+
+services:
+  # PostgreSQL for testing
+  postgres:
+    image: timescale/timescaledb:latest-pg15
+    container_name: ussd-test-postgres
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: ussd_test
+    ports:
+      - "5432:5432"
+    # Use tmpfs for faster tests
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    networks:
+      - ussd-test-network
+
+  # Redis for testing
+  redis:
+    image: redis:7-alpine
+    container_name: ussd-test-redis
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    networks:
+      - ussd-test-network
+
+  # Flyway migration runner
+  migrate:
+    image: flyway/flyway:10-alpine
+    container_name: ussd-test-migrate
+    volumes:
+      - ../packages/ledger-schema/src/ussd_ledger_schema/migrations:/flyway/sql:ro
+    environment:
+      FLYWAY_URL: jdbc:postgresql://postgres:5432/ussd_test
+      FLYWAY_USER: postgres
+      FLYWAY_PASSWORD: postgres
+      FLYWAY_CONNECT_RETRIES: 10
+      FLYWAY_VALIDATE_MIGRATION_NAMING: true
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - ussd-test-network
+
+networks:
+  ussd-test-network:
+    driver: bridge

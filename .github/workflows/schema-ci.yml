@@ -1,0 +1,214 @@
+name: Schema CI
+
+on:
+  push:
+    branches: [main, release/*]
+    paths:
+      - 'packages/ledger-schema/**'
+      - '.github/workflows/schema-ci.yml'
+  pull_request:
+    branches: [main, release/*]
+    paths:
+      - 'packages/ledger-schema/**'
+      - '.github/workflows/schema-ci.yml'
+
+env:
+  POSTGRES_VERSION: "15"
+  TIMESCALEDB_VERSION: "2.14"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Job 1: SQL Linting
+  lint:
+    name: SQL Linting
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install SQLFluff
+        run: pip install sqlfluff
+
+      - name: Lint SQL files
+        run: |
+          sqlfluff lint packages/ledger-schema/src/ussd_ledger_schema/migrations/ \
+            --dialect postgres \
+            --exclude-rules L016,L022,L027,L031,L034,L036,L039,L044,L046
+        continue-on-error: true  # Informational only
+
+  # Job 2: Migration Validation
+  validate-migrations:
+    name: Migration Validation
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: timescale/timescaledb:latest-pg15
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: schema_test
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 5432:5432
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Flyway
+        run: |
+          wget -qO- https://repo1.maven.org/maven2/org/flywaydb/flyway-commandline/10.8.1/flyway-commandline-10.8.1-linux-x64.tar.gz | tar xvz
+          sudo ln -s $(pwd)/flyway-10.8.1/flyway /usr/local/bin/flyway
+
+      - name: Validate migration naming
+        run: |
+          cd packages/ledger-schema
+          ../tools/migration-linter/check-naming.sh src/ussd_ledger_schema/migrations/
+
+      - name: Validate migration sequence
+        run: |
+          cd packages/ledger-schema
+          ../tools/migration-linter/check-sequence.sh src/ussd_ledger_schema/migrations/
+
+      - name: Test migrations
+        env:
+          PGPASSWORD: postgres
+        run: |
+          flyway -url=jdbc:postgresql://localhost:5432/schema_test \
+                 -user=postgres \
+                 -password=postgres \
+                 -locations=filesystem:packages/ledger-schema/src/ussd_ledger_schema/migrations \
+                 -validateMigrationNaming=true \
+                 migrate
+
+      - name: Verify migration integrity
+        env:
+          PGPASSWORD: postgres
+        run: |
+          psql -h localhost -U postgres -d schema_test -c "
+            SELECT version, description, success, installed_on 
+            FROM flyway_schema_history 
+            ORDER BY version;
+          "
+
+  # Job 3: Schema Tests
+  test:
+    name: Schema Unit Tests
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: timescale/timescaledb:latest-pg15
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: schema_test
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 5432:5432
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: |
+          pip install poetry
+          poetry config virtualenvs.create false
+          cd packages/ledger-schema && poetry install --no-interaction
+
+      - name: Setup test database
+        env:
+          PGPASSWORD: postgres
+        run: |
+          # Install pgtap
+          psql -h localhost -U postgres -d schema_test -c "CREATE EXTENSION IF NOT EXISTS pgtap;"
+          
+          # Run migrations
+          cd packages/ledger-schema
+          poetry run schema-migrate --url postgresql://postgres:postgres@localhost:5432/schema_test
+
+      - name: Run unit tests
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/schema_test
+        run: |
+          cd packages/ledger-schema
+          poetry run pytest tests/unit -v
+
+  # Job 4: Checksum Verification
+  checksum:
+    name: Checksum Verification
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: |
+          pip install poetry
+          poetry config virtualenvs.create false
+          cd packages/ledger-schema && poetry install --no-interaction
+
+      - name: Verify migration checksums
+        run: |
+          cd packages/ledger-schema
+          poetry run schema-checksum --verify
+
+  # Job 5: Documentation Check
+  docs:
+    name: Documentation Check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Check migration documentation
+        run: |
+          # Ensure each migration has a description
+          for file in packages/ledger-schema/src/ussd_ledger_schema/migrations/*.sql; do
+            if ! grep -q "^\s*--" "$file"; then
+              echo "Warning: $file lacks header comments"
+            fi
+          done
+
+  # Summary Job
+  summary:
+    name: Schema CI Summary
+    runs-on: ubuntu-latest
+    needs: [lint, validate-migrations, test, checksum]
+    if: always()
+    steps:
+      - name: Summary
+        run: |
+          echo "## Schema CI Results" >> $GITHUB_STEP_SUMMARY
+          echo "| Job | Status |" >> $GITHUB_STEP_SUMMARY
+          echo "|-----|--------|" >> $GITHUB_STEP_SUMMARY
+          echo "| SQL Linting | ${{ needs.lint.result }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Migration Validation | ${{ needs.validate-migrations.result }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Unit Tests | ${{ needs.test.result }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Checksum Verification | ${{ needs.checksum.result }} |" >> $GITHUB_STEP_SUMMARY

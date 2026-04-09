@@ -1,0 +1,71 @@
+# USSD Platform - CODEOWNERS
+# https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners
+
+# Global fallback
+* @platform-team
+
+# ============================================================================
+# Package Ownership
+# ============================================================================
+
+# Database Schema
+/packages/ledger-schema/ @db-team @platform-team
+/packages/ledger-schema/migrations/ @db-team @backend-team @platform-team
+
+# Kernel Application
+/packages/ledger-kernel/ @backend-team @platform-team
+/packages/ledger-kernel/src/ussd_ledger/domain/ @backend-team @platform-team
+/packages/ledger-kernel/src/ussd_ledger/application/ @backend-team @platform-team
+/packages/ledger-kernel/src/ussd_ledger/infrastructure/ @backend-team @platform-team
+/packages/ledger-kernel/src/ussd_ledger/interfaces/ @backend-team @platform-team
+
+# AI Components
+/packages/ledger-kernel/src/ussd_ledger/ai/ @ai-team @platform-team
+
+# Security Components
+/packages/ledger-kernel/src/ussd_ledger/infrastructure/security/ @security-team @platform-team
+/packages/ledger-kernel/tests/security/ @security-team @platform-team
+
+# ============================================================================
+# Infrastructure
+# ============================================================================
+
+# CI/CD
+/.github/workflows/ @devops-team @platform-team
+
+# Docker
+/docker/ @devops-team @platform-team
+
+# Kubernetes
+/infrastructure/kubernetes/ @devops-team @platform-team
+
+# Terraform
+/infrastructure/terraform/ @devops-team @platform-team
+
+# ============================================================================
+# Scripts and Tools
+# ============================================================================
+
+/scripts/ @devops-team @platform-team
+/tools/ @devops-team @backend-team @db-team
+
+# ============================================================================
+# Documentation
+# ============================================================================
+
+/docs/ @platform-team @docs-team
+/docs/architecture/ @platform-team @architect-team
+/docs/security/ @security-team @platform-team
+/docs/deployment/ @devops-team @platform-team
+
+/README.md @platform-team
+CHANGELOG.md @platform-team
+CONTRIBUTING.md @platform-team
+LICENSE @platform-team
+
+# ============================================================================
+# Root Configuration
+# ============================================================================
+
+/pyproject.toml @platform-team
+/.gitignore @platform-team
