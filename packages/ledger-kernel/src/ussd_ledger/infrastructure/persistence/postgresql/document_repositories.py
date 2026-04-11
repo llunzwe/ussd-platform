@@ -470,8 +470,8 @@ class PostgresqlStorageBucketRepository:
         bucket_name: str,
         owner_id: UUID,
         storage_class: str = "standard",  # standard, infrequent, archive
-        versioning_enabled: bool = false,
-        encryption_enabled: bool = true,
+        versioning_enabled: bool = False,
+        encryption_enabled: bool = True,
         lifecycle_rules: Optional[List[Dict[str, Any]]] = None,
     ) -> UUID:
         """Create storage bucket."""

@@ -48,8 +48,6 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, Field, field_validator
 
 from ussd_ledger.ai.interface.prediction_service import PredictionService
-from ussd_ledger.ai.ml.fraud.risk_scorer import RiskScorer
-from ussd_ledger.ai.ml.predictive.balance_predictor import BalancePredictor
 from ussd_ledger.ai.ml.predictive.churn_predictor import ChurnPredictor
 from ussd_ledger.ai.nlu.intent_classifier import IntentClassifier
 from ussd_ledger.ai.ml.personalization.menu_personalizer import MenuPersonalizer
@@ -404,46 +402,22 @@ class HealthCheckResponse(BaseModel):
 # Dependency Injection
 # =============================================================================
 
-def get_risk_scorer(container: Container = Depends(get_container)) -> RiskScorer:
-    """Get initialized RiskScorer with repository."""
-    if not container.session_repo:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="AI service not initialized - database connection unavailable",
-        )
-    return RiskScorer(repository=container.session_repo)
-
-
-def get_balance_predictor(container: Container = Depends(get_container)) -> BalancePredictor:
-    """Get initialized BalancePredictor with repository."""
-    if not container.transaction_repo:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="AI service not initialized - database connection unavailable",
-        )
-    return BalancePredictor(repository=container.transaction_repo)
-
-
 def get_churn_predictor(container: Container = Depends(get_container)) -> ChurnPredictor:
     """Get initialized ChurnPredictor with repository."""
-    if not container.session_repo:
+    if not container.sessions:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="AI service not initialized - database connection unavailable",
         )
-    return ChurnPredictor(repository=container.session_repo)
+    return ChurnPredictor(repository=container.sessions)
 
 
 def get_prediction_service(
     container: Container = Depends(get_container),
-    risk_scorer: RiskScorer = Depends(get_risk_scorer),
-    balance_predictor: BalancePredictor = Depends(get_balance_predictor),
     churn_predictor: ChurnPredictor = Depends(get_churn_predictor),
 ) -> PredictionService:
     """Get fully initialized prediction service with all models."""
     return PredictionService(
-        risk_scorer=risk_scorer,
-        balance_predictor=balance_predictor,
         churn_predictor=churn_predictor,
     )
 

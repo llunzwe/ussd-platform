@@ -2,7 +2,6 @@
 
 Implements PCI compliance and security tables:
 - pci_dss_compliance, pci_user_roles, pci_user_sessions
-- hash_chain_verification
 - digital_certificates, certificate_management
 """
 
@@ -437,119 +436,8 @@ class PostgresqlPciUserSessionRepository:
                 return 0
 
 
-class PostgresqlHashChainVerificationRepository:
-    """Repository for hash_chain_verification - Immutable ledger verification."""
-    
-    def __init__(self, pool: asyncpg.Pool):
-        self.pool = pool
-        self.schema = "core"
-    
-    async def record_hash(
-        self,
-        entity_type: str,  # transaction, movement, account
-        entity_id: UUID,
-        block_hash: str,
-        previous_hash: Optional[str] = None,
-        block_data: Optional[Dict] = None,
-        merkle_root: Optional[str] = None,
-    ) -> UUID:
-        """Record hash chain entry."""
-        hash_id = uuid4()
-        
-        async with self.pool.acquire() as conn:
-            await conn.execute(
-                f"""
-                INSERT INTO {self.schema}.hash_chain_verification (
-                    hash_id, entity_type, entity_id, block_hash,
-                    previous_hash, block_data, merkle_root, created_at
-                ) VALUES ($1, $2, $3, $4, $5, $6, $7, NOW())
-                """,
-                hash_id, entity_type, entity_id, block_hash,
-                previous_hash, json.dumps(block_data) if block_data else None,
-                merkle_root,
-            )
-        
-        return hash_id
-    
-    async def verify_chain(
-        self,
-        entity_type: str,
-        entity_id: UUID,
-    ) -> Dict[str, Any]:
-        """Verify hash chain integrity."""
-        async with self.pool.acquire() as conn:
-            hashes = await conn.fetch(
-                f"""
-                SELECT * FROM {self.schema}.hash_chain_verification
-                WHERE entity_type = $1
-                AND entity_id = $2
-                ORDER BY created_at ASC
-                """,
-                entity_type, entity_id,
-            )
-            
-            if not hashes:
-                return {"valid": False, "reason": "No hash entries found"}
-            
-            # Verify chain
-            previous_hash = None
-            for i, entry in enumerate(hashes):
-                if i > 0:
-                    if entry["previous_hash"] != previous_hash:
-                        return {
-                            "valid": False,
-                            "reason": f"Hash mismatch at entry {i}",
-                            "expected": previous_hash,
-                            "actual": entry["previous_hash"],
-                        }
-                previous_hash = entry["block_hash"]
-            
-            return {
-                "valid": True,
-                "entries": len(hashes),
-                "first_entry": hashes[0]["created_at"],
-                "last_entry": hashes[-1]["created_at"],
-            }
-    
-    async def get_latest_hash(
-        self,
-        entity_type: str,
-        entity_id: UUID,
-    ) -> Optional[Dict[str, Any]]:
-        """Get latest hash entry."""
-        async with self.pool.acquire() as conn:
-            row = await conn.fetchrow(
-                f"""
-                SELECT * FROM {self.schema}.hash_chain_verification
-                WHERE entity_type = $1
-                AND entity_id = $2
-                ORDER BY created_at DESC
-                LIMIT 1
-                """,
-                entity_type, entity_id,
-            )
-            return dict(row) if row else None
-    
-    async def get_chain_length(
-        self,
-        entity_type: str,
-        entity_id: UUID,
-    ) -> int:
-        """Get number of hash entries."""
-        async with self.pool.acquire() as conn:
-            return await conn.fetchval(
-                f"""
-                SELECT COUNT(*) FROM {self.schema}.hash_chain_verification
-                WHERE entity_type = $1
-                AND entity_id = $2
-                """,
-                entity_type, entity_id,
-            ) or 0
-
-
 __all__ = [
     "PostgresqlPciDssComplianceRepository",
     "PostgresqlPciUserRoleRepository",
     "PostgresqlPciUserSessionRepository",
-    "PostgresqlHashChainVerificationRepository",
 ]

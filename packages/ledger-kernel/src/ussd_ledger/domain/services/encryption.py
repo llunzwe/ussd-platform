@@ -63,26 +63,19 @@ class HashService:
         session_id: str,
         msisdn: str,
         timestamp: str,
-        previous_hash: Optional[str] = None,
     ) -> str:
         """
-        Generate session hash for hash chain integrity.
-        
-        Aligned with ussd.generate_session_hash() PostgreSQL function.
+        Generate session hash for integrity verification.
         
         Args:
             session_id: Unique session identifier
             msisdn: Phone number
             timestamp: ISO format timestamp
-            previous_hash: Previous session hash for chain
         
         Returns:
             SHA-256 hash hex string
         """
         data = f"{session_id}|{msisdn}|{timestamp}"
-        if previous_hash:
-            data = f"{previous_hash}|{data}"
-        
         return hashlib.sha256(data.encode("utf-8")).hexdigest()
     
     @staticmethod

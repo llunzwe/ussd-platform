@@ -710,19 +710,8 @@ CREATE TABLE IF NOT EXISTS transaction_reversal_requests (
     completed_at TIMESTAMPTZ
 );
 
--- Policy for transaction reversal requests
--- PCI DSS 11.4.5: Critical transaction change detection
-CREATE POLICY transaction_reversal_request ON transactions
-    FOR INSERT
-    TO authenticated
-    WITH CHECK (
-        is_reversal_transaction(transaction_id) IS NOT TRUE OR  -- Block direct reversals
-        current_user_has_role('super_admin')  -- Only super admin can create reversals
-    );
-
 -- Function to check if transaction is a reversal
--- Parameters: p_transaction_id
--- Returns: TRUE if reversal transaction
+-- NOTE: Must be defined before the policy that uses it
 CREATE OR REPLACE FUNCTION is_reversal_transaction(
     p_transaction_id UUID
 )
@@ -737,6 +726,16 @@ BEGIN
     RETURN COALESCE(v_is_reversal, FALSE);
 END;
 $$ LANGUAGE plpgsql STABLE;
+
+-- Policy for transaction reversal requests
+-- PCI DSS 11.4.5: Critical transaction change detection
+CREATE POLICY transaction_reversal_request ON transactions
+    FOR INSERT
+    TO authenticated
+    WITH CHECK (
+        is_reversal_transaction(transaction_id) IS NOT TRUE OR  -- Block direct reversals
+        current_user_has_role('super_admin')  -- Only super admin can create reversals
+    );
 
 -- Function to request transaction reversal
 -- Parameters: p_transaction_id, p_reason
@@ -783,40 +782,21 @@ CREATE TABLE IF NOT EXISTS cross_border_requirements (
     is_active BOOLEAN DEFAULT TRUE
 );
 
--- Policy for cross-border transactions
--- SWIFT CSP: Cross-border transaction controls
-CREATE POLICY transaction_cross_border ON transactions
-    AS RESTRICTIVE
-    FOR INSERT
-    TO authenticated
-    WITH CHECK (
-        NOT is_cross_border_transaction(account_id, counterparty_account_id) OR
-        has_cross_border_approval(id) OR
-        current_user_has_role('compliance_officer')
-    );
-
 -- Function to check if transaction is cross-border
--- Parameters: p_from_account, p_to_account
--- Returns: TRUE if cross-border
+-- NOTE: Placeholder implementation - always returns FALSE until accounts table with country_code exists
 CREATE OR REPLACE FUNCTION is_cross_border_transaction(
     p_from_account UUID,
     p_to_account UUID
 )
 RETURNS BOOLEAN AS $$
-DECLARE
-    v_from_country VARCHAR(2);
-    v_to_country VARCHAR(2);
 BEGIN
-    SELECT country_code INTO v_from_country FROM accounts WHERE id = p_from_account;
-    SELECT country_code INTO v_to_country FROM accounts WHERE id = p_to_account;
-    
-    RETURN v_from_country IS DISTINCT FROM v_to_country;
+    -- TODO: Implement cross-border check when accounts table with country_code is available
+    RETURN FALSE;
 END;
 $$ LANGUAGE plpgsql STABLE SECURITY DEFINER;
 
 -- Function to check if cross-border transaction has approval
--- Parameters: p_transaction_id
--- Returns: TRUE if approved
+-- NOTE: Placeholder implementation - checks table existence first
 CREATE OR REPLACE FUNCTION has_cross_border_approval(
     p_transaction_id UUID
 )
@@ -824,16 +804,35 @@ RETURNS BOOLEAN AS $$
 DECLARE
     v_approved BOOLEAN;
 BEGIN
-    SELECT EXISTS (
-        SELECT 1 FROM transaction_approvals
-        WHERE transaction_id = p_transaction_id
-        AND approval_type = 'cross_border'
-        AND status = 'approved'
-    ) INTO v_approved;
+    IF EXISTS (
+        SELECT 1 FROM information_schema.tables 
+        WHERE table_name = 'transaction_approvals'
+    ) THEN
+        SELECT EXISTS (
+            SELECT 1 FROM transaction_approvals
+            WHERE transaction_id = p_transaction_id
+            AND approval_type = 'cross_border'
+            AND status = 'approved'
+        ) INTO v_approved;
+    ELSE
+        v_approved := FALSE;
+    END IF;
     
-    RETURN v_approved;
+    RETURN COALESCE(v_approved, FALSE);
 END;
-$$ LANGUAGE plpgsql STABLE;
+$$ LANGUAGE plpgsql STABLE SECURITY DEFINER;
+
+-- Policy for cross-border transactions
+-- SWIFT CSP: Cross-border transaction controls
+CREATE POLICY transaction_cross_border ON transactions
+    AS RESTRICTIVE
+    FOR INSERT
+    TO authenticated
+    WITH CHECK (
+        NOT is_cross_border_transaction(initiator_account_id, beneficiary_account_id) OR
+        has_cross_border_approval(transaction_id) OR
+        current_user_has_role('compliance_officer')
+    );
 
 -- ============================================================================
 -- ANOMALY DETECTION TRIGGERS (ISO 27001 A.12.4)

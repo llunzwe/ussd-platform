@@ -329,6 +329,7 @@ CREATE INDEX IF NOT EXISTS idx_entitlements_active  -- [TXN] ISO 9001: Non-block
 -- =============================================================================
 ALTER TABLE app.entitlement_limits ENABLE ROW LEVEL SECURITY;
 
+DROP POLICY IF EXISTS entitlements_app_isolation ON app.entitlement_limits;
 CREATE POLICY entitlements_app_isolation ON app.entitlement_limits
     USING (application_id = current_setting('app.current_app_id', TRUE)::UUID);
 

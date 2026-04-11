@@ -242,17 +242,9 @@ class LedgerSettings(BaseSettings):
     
     model_config = SettingsConfigDict(env_prefix="LEDGER_")
     
-    # Immutability
+    # Immutability (WORM compliance)
     immutability_enforced: bool = True
     allow_compensating_transactions: bool = True
-    
-    # Hash chain
-    hash_chain_verification: bool = True
-    hash_verification_batch_size: int = 1000
-    
-    # Merkle tree
-    merkle_tree_enabled: bool = True
-    merkle_tree_interval_seconds: int = 3600  # 1 hour
     
     # Settlement
     settlement_batch_auto_close: bool = True
@@ -296,8 +288,6 @@ class Settings(BaseSettings):
     """Main application settings."""
     
     model_config = SettingsConfigDict(
-        env_file=".env",
-        env_file_encoding="utf-8",
         extra="ignore",
     )
     
@@ -331,6 +321,19 @@ class Settings(BaseSettings):
     
     # Feature flags
     features: Dict[str, bool] = {}
+    
+    @field_validator("cors_origins", "cors_allow_methods", "cors_allow_headers", mode="before")
+    @classmethod
+    def parse_cors_list(cls, v: Any) -> List[str]:
+        """Parse CORS list from environment variable."""
+        if isinstance(v, str):
+            import json
+            try:
+                return json.loads(v)
+            except json.JSONDecodeError:
+                # Handle comma-separated string format
+                return [item.strip() for item in v.split(",") if item.strip()]
+        return v or ["*"]
     
     @field_validator("features", mode="before")
     @classmethod

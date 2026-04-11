@@ -4,7 +4,7 @@ Implements reference data and configuration tables:
 - transaction_types, movement_types
 - exchange_rates, commission_schedules, interest_rates
 - bad_debt_provision, blocks
-- geographic_anchors, regions, currency_codes
+- regions, currency_codes
 - ledger_security_config
 """
 
@@ -595,98 +595,6 @@ class PostgresqlBlockRepository:
             return [dict(row) for row in rows]
 
 
-class PostgresqlGeographicAnchorRepository:
-    """Repository for geographic_anchors - Geographic restrictions."""
-    
-    def __init__(self, pool: asyncpg.Pool):
-        self.pool = pool
-        self.schema = "core"
-    
-    async def create_anchor(
-        self,
-        anchor_name: str,
-        anchor_type: str,  # country, region, city, coordinates
-        country_code: str,
-        region_code: Optional[str] = None,
-        city: Optional[str] = None,
-        latitude: Optional[Decimal] = None,
-        longitude: Optional[Decimal] = None,
-        radius_km: Optional[Decimal] = None,
-        restriction_level: str = "monitor",  # allow, block, monitor
-    ) -> UUID:
-        """Create geographic anchor."""
-        anchor_id = uuid4()
-        
-        async with self.pool.acquire() as conn:
-            await conn.execute(
-                f"""
-                INSERT INTO {self.schema}.geographic_anchors (
-                    anchor_id, anchor_name, anchor_type, country_code,
-                    region_code, city, latitude, longitude, radius_km,
-                    restriction_level, is_active, created_at
-                ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, true, NOW())
-                """,
-                anchor_id, anchor_name, anchor_type, country_code,
-                region_code, city, latitude, longitude, radius_km,
-                restriction_level,
-            )
-        
-        return anchor_id
-    
-    async def check_location(
-        self,
-        country_code: str,
-        latitude: Optional[Decimal] = None,
-        longitude: Optional[Decimal] = None,
-    ) -> Dict[str, Any]:
-        """Check location against geographic anchors."""
-        async with self.pool.acquire() as conn:
-            # Check country-level restriction
-            country_anchor = await conn.fetchrow(
-                f"""
-                SELECT * FROM {self.schema}.geographic_anchors
-                WHERE anchor_type = 'country'
-                AND country_code = $1
-                AND is_active = true
-                ORDER BY created_at DESC
-                LIMIT 1
-                """,
-                country_code,
-            )
-            
-            if country_anchor:
-                return {
-                    "allowed": country_anchor["restriction_level"] != "block",
-                    "level": "country",
-                    "restriction": country_anchor["restriction_level"],
-                    "anchor_id": country_anchor["anchor_id"],
-                }
-            
-            # Check coordinate-based if provided
-            if latitude and longitude:
-                # This would use PostGIS in production
-                coord_anchor = await conn.fetchrow(
-                    f"""
-                    SELECT * FROM {self.schema}.geographic_anchors
-                    WHERE anchor_type = 'coordinates'
-                    AND is_active = true
-                    ORDER BY created_at DESC
-                    LIMIT 1
-                    """,
-                )
-                
-                if coord_anchor:
-                    # Simple distance calculation (would use PostGIS in production)
-                    return {
-                        "allowed": coord_anchor["restriction_level"] != "block",
-                        "level": "coordinates",
-                        "restriction": coord_anchor["restriction_level"],
-                        "anchor_id": coord_anchor["anchor_id"],
-                    }
-            
-            return {"allowed": True, "level": None, "restriction": None}
-
-
 class PostgresqlRegionRepository:
     """Repository for regions - Regional configuration."""
     
@@ -870,7 +778,6 @@ __all__ = [
     "PostgresqlCommissionScheduleRepository",
     "PostgresqlBadDebtProvisionRepository",
     "PostgresqlBlockRepository",
-    "PostgresqlGeographicAnchorRepository",
     "PostgresqlRegionRepository",
     "PostgresqlLedgerSecurityConfigRepository",
 ]

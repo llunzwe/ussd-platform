@@ -1,47 +1,31 @@
-"""USSD API routes - Legacy version with header-based authentication.
+"""
+================================================================================
+MODULE: ussd_secured
+PURPOSE: SECURED USSD API routes - with JWT authentication and rate limiting
+SCOPE: ISO 27001, PCI DSS 4.0, GDPR, SOC 2 Type II
+AUTHOR: USSD Platform Team
+VERSION: 1.0.0
+DATE: 2026-04-08
+REVIEW CYCLE: Quarterly
 
-This is the LEGACY version of USSD routes that uses X-Application-ID header
-for authentication. For enterprise deployments, use ussd_secured.py instead
-which provides JWT authentication and rate limiting.
+DEPENDENCIES:
+    - fastapi
+    - pydantic
+    - ussd_ledger.application.commands.ussd
+    - ussd_ledger.interfaces.api.middleware.auth
+    - ussd_ledger.interfaces.api.middleware.security_bundle
 
-Endpoints:
-- POST /sessions - Create session with encryption
-- POST /sessions/{id}/input - Process input with fraud detection
-- POST /sessions/{id}/navigate - Navigate menu states
-- POST /sessions/{id}/verify-pin - PIN verification with attempt tracking
-- POST /sessions/{id}/terminate - Terminate with audit
-- GET /sessions/{id} - Get session (masked)
-- GET /sessions/{id}/history - Get audit trail
-- GET /sessions/{id}/events - Get security events
+SECURITY CLASSIFICATION: Internal/Confidential
 
-All endpoints enforce:
-- Application context for RLS
-- Input validation
-- Security logging
-- Device fingerprinting
-- Fraud detection
+This is the SECURED version of USSD routes that should replace the original.
+All endpoints now require:
+- JWT authentication (ISO 27001 A.9.4.2)
+- Rate limiting (ISO 27001 A.12.1.3)
+- Proper audit logging (ISO 27001 A.12.4.1)
+- PII masking for MSISDN (GDPR Article 32)
 
-Security Features:
-- MSISDN encryption at rest
-- Session timeout handling
-- PIN verification with attempt tracking
-- Suspicious activity flagging
-- PII masking in responses
-
-Example Usage:
-    # Create a session
-    POST /sessions
-    Headers: X-Application-ID: <your-app-id>
-    Body: {
-        "msisdn": "+254712345678",
-        "shortcode": "*123#",
-        "device_type": "feature_phone"
-    }
-    
-    # Process input
-    POST /sessions/{id}/input
-    Headers: X-Application-ID: <your-app-id>
-    Body: {"user_input": "1"}
+CRITICAL: Replace imports in main.py to use this module instead of ussd.py
+================================================================================
 """
 
 from typing import Optional
@@ -79,13 +63,16 @@ from ussd_ledger.domain.ports.unit_of_work import UnitOfWork
 from ussd_ledger.domain.services.encryption import EncryptionService
 from ussd_ledger.domain.ussd.enums import SessionTerminationReason
 from ussd_ledger.domain.ussd.session import SessionResponse, SessionStatus
+from ussd_ledger.infrastructure.security.auth import TokenPayload
 from ussd_ledger.interfaces.api.dependencies import get_encryption_service, get_unit_of_work
+from ussd_ledger.interfaces.api.middleware.auth import RequireAuth, require_scope
+from ussd_ledger.interfaces.api.middleware.security_bundle import with_rate_limit
 
 router = APIRouter(tags=["USSD Sessions"])
 
 
 # =============================================================================
-# Request/Response Models
+# Request/Response Models (Enterprise-grade with enhanced validation)
 # =============================================================================
 
 class CreateSessionRequest(BaseModel):
@@ -99,19 +86,21 @@ class CreateSessionRequest(BaseModel):
             "network_operator": "Safaricom",
             "device_type": "feature_phone",
             "language_code": "en",
-            "country_code": "KE"
+            "country_code": "KE",
+            "imsi": "hashed_imsi_value",
+            "imei": "hashed_imei_value"
         }
     """
     
     msisdn: str = Field(
         ..., 
         description="Phone number in E.164 format (+XXXXXXXXXXX)",
-        examples=["+254712345678", "+233241234567", "+1234567890"]
+        examples=["+254712345678", "+233241234567"]
     )
     shortcode: str = Field(
         ..., 
         description="USSD shortcode (e.g., *123#)",
-        examples=["*123#", "*713*1234", "*384*1#"]
+        examples=["*123#", "*713*1234"]
     )
     operator_code: Optional[str] = Field(
         None, 
@@ -121,22 +110,22 @@ class CreateSessionRequest(BaseModel):
     network_operator: Optional[str] = Field(
         None, 
         description="Network operator name",
-        examples=["Safaricom", "MTN Ghana", "Vodafone"]
+        examples=["Safaricom", "MTN Ghana"]
     )
     device_type: str = Field(
         "feature_phone", 
         description="Device type",
-        examples=["feature_phone", "smartphone", "tablet"]
+        examples=["feature_phone", "smartphone"]
     )
     language_code: str = Field(
         "en", 
         description="ISO 639-1 language code",
-        examples=["en", "sw", "fr", "es"]
+        examples=["en", "sw", "fr"]
     )
     country_code: Optional[str] = Field(
         None, 
         description="ISO 3166-1 alpha-2 country code",
-        examples=["KE", "GH", "NG", "US"]
+        examples=["KE", "GH", "NG"]
     )
     
     # Device identifiers (hashed, not stored)
@@ -153,12 +142,15 @@ class CreateSessionRequest(BaseModel):
 class SessionResponseDTO(BaseModel):
     """Session response (PII masked).
     
-    The MSISDN is masked for privacy protection.
+    All PII is masked according to GDPR requirements.
     """
     
-    session_id: str = Field(..., description="Unique session identifier")
+    session_id: str = Field(..., description="Unique session identifier (UUID)")
     session_code: str = Field(..., description="Human-readable session code")
-    msisdn: Optional[str] = Field(None, description="Masked phone number (e.g., +2547****5678)")
+    msisdn: Optional[str] = Field(
+        None, 
+        description="Masked phone number (e.g., +2547****5678)"
+    )
     status: str = Field(..., description="Session status")
     menu_state: str = Field(..., description="Current menu state")
     is_finalized: bool = Field(..., description="Whether session is finalized")
@@ -179,28 +171,18 @@ class SessionResponseDTO(BaseModel):
 
 
 class ProcessInputRequest(BaseModel):
-    """Process USSD input request.
-    
-    Example:
-        {"user_input": "1"}  # Select option 1
-        {"user_input": "1234"}  # Enter PIN
-        {"user_input": "500"}  # Enter amount
-    """
+    """Process USSD input request."""
     
     user_input: str = Field(
         ..., 
         min_length=1, 
         max_length=100,
-        description="User input (menu selection, PIN, amount, etc.)",
-        examples=["1", "2", "1234", "500", "*"]
+        description="User input (menu selection, PIN, amount, etc.)"
     )
 
 
 class ProcessInputResponse(BaseModel):
-    """Process input response.
-    
-    Contains the USSD text to display to the user.
-    """
+    """Process input response."""
     
     session_id: str = Field(..., description="Session identifier")
     text: str = Field(..., description="USSD text to display")
@@ -211,18 +193,13 @@ class ProcessInputResponse(BaseModel):
 
 
 class NavigateRequest(BaseModel):
-    """Navigate menu request.
-    
-    Example:
-        {"to_menu": "balance_check", "navigation_action": "NEXT"}
-        {"to_menu": "main_menu", "navigation_action": "BACK"}
-    """
+    """Navigate menu request."""
     
     to_menu: str = Field(..., description="Target menu state")
     navigation_action: str = Field(
         "NEXT", 
         pattern="^(NEXT|BACK|HOME|END)$",
-        description="Navigation action type"
+        description="Navigation action: NEXT, BACK, HOME, END"
     )
     user_input: Optional[str] = Field(None, description="Optional user input")
 
@@ -230,37 +207,33 @@ class NavigateRequest(BaseModel):
 class VerifyPinRequest(BaseModel):
     """PIN verification request.
     
-    Example:
-        {"pin": "1234", "account_id": "uuid-here"}
+    Security: PIN is validated to be 4-8 digits.
     """
     
     pin: str = Field(
         ..., 
         min_length=4, 
-        max_length=8,
+        max_length=8, 
         pattern=r"^\d{4,8}$",
-        description="PIN (4-8 digits)",
-        examples=["1234", "0000"]
+        description="PIN (4-8 digits only)"
     )
     account_id: UUID = Field(..., description="Account identifier")
+    
+    # Additional security fields
+    device_fingerprint: Optional[str] = Field(None, description="Device fingerprint")
 
 
 class VerifyPinResponse(BaseModel):
     """PIN verification response."""
     
-    verified: bool = Field(..., description="Whether PIN was verified successfully")
+    verified: bool = Field(..., description="Whether PIN was verified")
     session_id: str = Field(..., description="Session identifier")
-    attempts_remaining: Optional[int] = Field(None, description="Remaining attempts if failed")
+    attempts_remaining: Optional[int] = Field(None, description="Remaining attempts")
     locked: bool = Field(False, description="Whether PIN is locked")
 
 
 class TerminateRequest(BaseModel):
-    """Terminate session request.
-    
-    Example:
-        {"reason": "user_ended"}
-        {"reason": "fraud_detected", "terminated_by": "security_system"}
-    """
+    """Terminate session request."""
     
     reason: str = Field(
         ..., 
@@ -271,11 +244,7 @@ class TerminateRequest(BaseModel):
 
 
 class FlagSuspiciousRequest(BaseModel):
-    """Flag session as suspicious request.
-    
-    Example:
-        {"reason": "unusual_location", "fraud_score": 75}
-    """
+    """Flag session as suspicious request."""
     
     reason: str = Field(..., description="Reason for flagging")
     fraud_score: int = Field(50, ge=0, le=100, description="Fraud score (0-100)")
@@ -292,7 +261,7 @@ class SessionHistoryDTO(BaseModel):
     from_menu: Optional[str] = Field(None, description="Source menu")
     to_menu: Optional[str] = Field(None, description="Target menu")
     navigation_action: Optional[str] = Field(None, description="Navigation action")
-    processing_time_ms: Optional[int] = Field(None, description="Processing time in milliseconds")
+    processing_time_ms: Optional[int] = Field(None, description="Processing time in ms")
     created_at: str = Field(..., description="Timestamp (ISO 8601)")
 
 
@@ -356,7 +325,7 @@ def get_flag_suspicious_handler(
 
 
 # =============================================================================
-# API Endpoints
+# SECURED API Endpoints with JWT Auth and Rate Limiting
 # =============================================================================
 
 @router.post(
@@ -365,67 +334,53 @@ def get_flag_suspicious_handler(
     status_code=status.HTTP_201_CREATED,
     summary="Create USSD Session",
     description="Create a new USSD session with encryption and device fingerprinting",
-    responses={
-        201: {
-            "description": "Session created successfully",
-            "content": {
-                "application/json": {
-                    "example": {
-                        "session_id": "550e8400-e29b-41d4-a716-446655440000",
-                        "session_code": "USSD-123456",
-                        "msisdn": "+2547****5678",
-                        "status": "active",
-                        "menu_state": "welcome",
-                        "is_finalized": False,
-                        "is_completed": False,
-                        "language_code": "en",
-                        "started_at": "2026-04-08T14:52:57Z",
-                        "expires_at": "2026-04-08T15:07:57Z",
-                        "last_activity_at": "2026-04-08T14:52:57Z",
-                        "fraud_score": 0,
-                        "is_suspicious": False,
-                        "device_type": "feature_phone",
-                        "network_operator": "Safaricom",
-                        "country_code": "KE",
-                        "session_hash": "a1b2c3d4e5f6..."
-                    }
-                }
-            }
-        },
-        403: {"description": "Device blacklisted or SIM swap detected"},
-        429: {"description": "Rate limit exceeded (max sessions or velocity)"},
-    }
+    dependencies=[
+        Depends(require_scope("ussd:sessions:create")),
+    ],
 )
+@with_rate_limit(requests=30, window=60)  # Stricter rate limit for session creation
 async def create_session(
     request: CreateSessionRequest,
-    x_application_id: UUID = Header(..., description="Application ID for RLS"),
+    token: TokenPayload = Depends(RequireAuth),
     x_source_ip: Optional[str] = Header(None, description="Client IP address"),
     handler: CreateSessionHandler = Depends(get_create_session_handler),
 ):
     """
     Create a new USSD session with enterprise security.
     
-    This endpoint creates a new USSD session for a user. It performs:
-    - MSISDN encryption at rest
-    - Device fingerprinting
-    - Velocity limit checking
-    - Fraud detection
-    - Hash chain establishment
+    **Authentication:** Requires JWT with `ussd:sessions:create` scope
+    **Rate Limit:** 30 requests per minute
+    **Audit:** All session creations are logged
     
-    **Required Headers:**
-    - X-Application-ID: Your application UUID for RLS
+    **Security Features:**
+    - Encrypts MSISDN at rest (AES-256-GCM)
+    - Creates device fingerprint for fraud detection
+    - Checks velocity limits per device/MSISDN
+    - Establishes hash chain for audit integrity
+    - Applies fraud detection rules
     
-    **Security:**
-    - MSISDN is encrypted before storage
-    - Device identifiers are hashed
-    - Fraud score is calculated
-    - Session is subject to velocity limits
+    **Compliance:**
+    - ISO 27001: Access control and audit logging
+    - PCI DSS: Secure transmission (TLS 1.3)
+    - GDPR: PII encryption and masking
+    
+    **Example JWT Claims:**
+    ```json
+    {
+        "sub": "user_uuid",
+        "app_id": "application_uuid",
+        "scope": "ussd:sessions:create"
+    }
+    ```
     """
+    # Use application_id from JWT instead of header
+    application_id = token.application_id
+    
     try:
         command = CreateSessionCommand(
             msisdn=request.msisdn,
             shortcode=request.shortcode,
-            application_id=x_application_id,
+            application_id=application_id,
             operator_code=request.operator_code,
             network_operator=request.network_operator,
             device_type=request.device_type,
@@ -504,58 +459,47 @@ async def create_session(
     response_model=ProcessInputResponse,
     summary="Process USSD Input",
     description="Process user input with fraud detection and audit logging",
-    responses={
-        200: {
-            "description": "Input processed successfully",
-            "content": {
-                "application/json": {
-                    "example": {
-                        "session_id": "550e8400-e29b-41d4-a716-446655440000",
-                        "text": "Your balance is KES 5,000.00\n\n0. Exit",
-                        "status": "active",
-                        "current_state": "balance_display",
-                        "input_type": "text",
-                        "terminate_session": False
-                    }
-                }
-            }
-        },
-        404: {"description": "Session not found"},
-        410: {"description": "Session expired"},
-        403: {"description": "Fraud detected"},
-    }
+    dependencies=[
+        Depends(require_scope("ussd:sessions:write")),
+    ],
 )
+@with_rate_limit(requests=120, window=60)  # Higher limit for input processing
 async def process_input(
     session_id: UUID,
     request: ProcessInputRequest,
-    x_application_id: UUID = Header(..., description="Application ID for RLS"),
+    token: TokenPayload = Depends(RequireAuth),
     handler: ProcessUssdInputHandler = Depends(get_process_input_handler),
 ):
     """
     Process USSD user input.
     
-    This endpoint processes user input for an active session:
-    - Validates session is active
-    - Checks fraud score
-    - Records interaction history (PINs masked)
-    - Updates session timeout
+    **Authentication:** Requires JWT with `ussd:sessions:write` scope
+    **Rate Limit:** 120 requests per minute
+    **Audit:** All inputs are logged (PINs masked)
+    
+    **Processing Steps:**
+    1. Validates session is active
+    2. Checks fraud score
+    3. Records history (PII masked)
+    4. Updates session timeout
+    5. Processes business logic
     
     **Input Types:**
-    - Menu selection: "1", "2", etc.
-    - PIN entry: "1234" (masked in logs)
-    - Amount entry: "500"
+    - Menu selection: "1", "2", "3"
+    - PIN entry: "1234" (automatically masked)
+    - Amount: "500.00"
     - Phone number: "+254712345678"
     
     **Security:**
-    - PIN inputs are masked in audit logs
-    - Fraud detection is applied
+    - PIN inputs are never logged in plain text
+    - Fraud detection is applied to each input
     - Session timeout is refreshed
     """
     try:
         command = ProcessUssdInputCommand(
             session_id=session_id,
             user_input=request.user_input,
-            application_id=x_application_id,
+            application_id=token.application_id,
         )
         
         response = await handler.handle(command)
@@ -595,32 +539,34 @@ async def process_input(
     response_model=ProcessInputResponse,
     summary="Navigate Menu",
     description="Navigate between menu states",
-    responses={
-        200: {"description": "Navigation successful"},
-        404: {"description": "Session not found"},
-        410: {"description": "Session expired"},
-    }
+    dependencies=[
+        Depends(require_scope("ussd:sessions:write")),
+    ],
 )
+@with_rate_limit(requests=100, window=60)
 async def navigate(
     session_id: UUID,
     request: NavigateRequest,
-    x_application_id: UUID = Header(..., description="Application ID for RLS"),
+    token: TokenPayload = Depends(RequireAuth),
     handler: NavigateSessionHandler = Depends(get_navigate_handler),
 ):
     """
     Navigate to a different menu state.
     
-    This endpoint allows programmatic navigation between menu states:
-    - NEXT: Forward navigation
-    - BACK: Back navigation
+    **Authentication:** Requires JWT with `ussd:sessions:write` scope
+    **Rate Limit:** 100 requests per minute
+    
+    **Navigation Actions:**
+    - NEXT: Navigate to next menu
+    - BACK: Return to previous menu
     - HOME: Return to main menu
     - END: End session
     
-    **Navigation Actions:**
-    - NEXT: Go to next menu
-    - BACK: Return to previous menu
-    - HOME: Go to main menu
-    - END: Terminate session
+    **Use Cases:**
+    - Timeout recovery
+    - Error handling
+    - Direct menu access
+    - Session reset
     """
     try:
         command = NavigateSessionCommand(
@@ -628,7 +574,7 @@ async def navigate(
             to_menu=request.to_menu,
             navigation_action=request.navigation_action,
             user_input=request.user_input,
-            application_id=x_application_id,
+            application_id=token.application_id,
         )
         
         response = await handler.handle(command)
@@ -659,55 +605,46 @@ async def navigate(
     response_model=VerifyPinResponse,
     summary="Verify PIN",
     description="Verify PIN with attempt tracking and brute force protection",
-    responses={
-        200: {
-            "description": "PIN verification result",
-            "content": {
-                "application/json": {
-                    "example": {
-                        "verified": True,
-                        "session_id": "550e8400-e29b-41d4-a716-446655440000",
-                        "attempts_remaining": None,
-                        "locked": False
-                    }
-                }
-            }
-        },
-        401: {"description": "PIN verification failed"},
-        423: {"description": "PIN locked"},
-        404: {"description": "Session not found"},
-    }
+    dependencies=[
+        Depends(require_scope("ussd:pin:verify")),
+    ],
 )
+@with_rate_limit(requests=3, window=60)  # STRICT: Only 3 attempts per minute
 async def verify_pin(
     session_id: UUID,
     request: VerifyPinRequest,
-    x_application_id: UUID = Header(..., description="Application ID for RLS"),
+    token: TokenPayload = Depends(RequireAuth),
     handler: VerifyPinHandler = Depends(get_verify_pin_handler),
 ):
     """
     Verify PIN with security checks.
     
-    This endpoint verifies a user's PIN:
-    - Validates PIN format
-    - Tracks failed attempts
+    **Authentication:** Requires JWT with `ussd:pin:verify` scope
+    **Rate Limit:** 3 attempts per minute (strict to prevent brute force)
+    **Audit:** All attempts are logged as security events
+    
+    **Security Features:**
+    - Tracks failed attempts per session
     - Locks after 3 consecutive failures
-    - Logs security events
+    - Logs security events for SIEM
+    - Rate limited to prevent brute force
     
-    **Rate Limiting:**
-    - Maximum 3 attempts per minute
-    - Account locks for 30 minutes after 3 failures
+    **Lockout Policy:**
+    - 3 failed attempts = 30-minute lock
+    - Security event generated
+    - Requires admin unlock or wait period
     
-    **Security:**
-    - PIN is never logged
-    - Attempts are tracked per session
-    - Security events are generated for failures
+    **PCI DSS Compliance:**
+    - PIN never stored in plain text
+    - Secure comparison (constant time)
+    - Audit trail for all attempts
     """
     try:
         command = VerifyPinCommand(
             session_id=session_id,
             pin=request.pin,
             account_id=request.account_id,
-            application_id=x_application_id,
+            application_id=token.application_id,
         )
         
         result = await handler.handle(command)
@@ -747,41 +684,45 @@ async def verify_pin(
     response_model=SessionResponseDTO,
     summary="Terminate Session",
     description="Terminate session with audit logging",
-    responses={
-        200: {"description": "Session terminated successfully"},
-        404: {"description": "Session not found"},
-    }
+    dependencies=[
+        Depends(require_scope("ussd:sessions:write")),
+    ],
 )
+@with_rate_limit(requests=50, window=60)
 async def terminate_session(
     session_id: UUID,
     request: TerminateRequest,
-    x_application_id: UUID = Header(..., description="Application ID for RLS"),
+    token: TokenPayload = Depends(RequireAuth),
     handler: TerminateSessionHandler = Depends(get_terminate_handler),
 ):
     """
     Terminate USSD session with full audit trail.
     
-    This endpoint terminates a session and records:
-    - Termination reason
-    - Who/what terminated the session
-    - Final session state
-    - Audit trail entry
+    **Authentication:** Requires JWT with `ussd:sessions:write` scope
+    **Rate Limit:** 50 requests per minute
+    **Audit:** Complete session audit trail preserved
     
     **Termination Reasons:**
     - user_ended: User chose to exit
     - auto_timeout: Session timed out
     - error_occurred: Error during processing
     - fraud_detected: Fraud was detected
-    - sim_swap_detected: SIM swap was detected
+    - sim_swap_detected: SIM swap detected
     - admin_terminated: Admin forced termination
-    - max_pin_attempts: Too many failed PIN attempts
+    - max_pin_attempts: Too many PIN failures
+    
+    **Post-Termination:**
+    - Session is finalized
+    - Audit trail is sealed
+    - Hash chain is completed
+    - Security events are logged
     """
     try:
         command = TerminateSessionCommand(
             session_id=session_id,
             reason=SessionTerminationReason(request.reason),
-            terminated_by=request.terminated_by,
-            application_id=x_application_id,
+            terminated_by=request.terminated_by or str(token.user_id),
+            application_id=token.application_id,
         )
         
         session = await handler.handle(command)
@@ -817,50 +758,42 @@ async def terminate_session(
     "/{session_id}/flag-suspicious",
     summary="Flag Suspicious",
     description="Flag session as suspicious (security endpoint)",
-    responses={
-        200: {
-            "description": "Session flagged successfully",
-            "content": {
-                "application/json": {
-                    "example": {
-                        "session_id": "550e8400-e29b-41d4-a716-446655440000",
-                        "flagged": True,
-                        "fraud_score": 75,
-                        "is_suspicious": True
-                    }
-                }
-            }
-        },
-        404: {"description": "Session not found"},
-    }
+    dependencies=[
+        Depends(require_scope("ussd:sessions:admin")),
+    ],
 )
+@with_rate_limit(requests=20, window=60)
 async def flag_suspicious(
     session_id: UUID,
     request: FlagSuspiciousRequest,
-    x_application_id: UUID = Header(..., description="Application ID for RLS"),
+    token: TokenPayload = Depends(RequireAuth),
     handler: FlagSuspiciousSessionHandler = Depends(get_flag_suspicious_handler),
 ):
     """
     Flag session as suspicious for fraud investigation.
     
-    This endpoint is used by security systems to flag sessions
-    that show suspicious behavior:
-    - Unusual location
-    - Velocity violations
-    - Device anomalies
-    - Behavioral biometrics mismatches
+    **Authentication:** Requires JWT with `ussd:sessions:admin` scope
+    **Rate Limit:** 20 requests per minute
+    **Audit:** Security event generated
     
-    **Security:**
-    - Generates security event
+    **Use Cases:**
+    - Fraud detection system integration
+    - Manual security review
+    - Unusual behavior detection
+    - Compliance monitoring
+    
+    **Actions:**
     - Updates fraud score
-    - May trigger automated responses
+    - Sets suspicious flag
+    - Generates security event
+    - May trigger automated response
     """
     try:
         command = FlagSuspiciousSessionCommand(
             session_id=session_id,
             reason=request.reason,
             fraud_score=request.fraud_score,
-            application_id=x_application_id,
+            application_id=token.application_id,
         )
         
         session = await handler.handle(command)
@@ -884,32 +817,28 @@ async def flag_suspicious(
     response_model=SessionResponseDTO,
     summary="Get Session",
     description="Get session by ID (PII masked)",
-    responses={
-        200: {"description": "Session details retrieved"},
-        404: {"description": "Session not found"},
-    }
+    dependencies=[
+        Depends(require_scope("ussd:sessions:read")),
+    ],
 )
+@with_rate_limit(requests=100, window=60)
 async def get_session(
     session_id: UUID,
-    x_application_id: UUID = Header(..., description="Application ID for RLS"),
+    token: TokenPayload = Depends(RequireAuth),
     uow: UnitOfWork = Depends(get_unit_of_work),
 ):
     """
     Get session details (PII masked for security).
     
-    Returns session information with:
-    - MSISDN masked (e.g., +2547****5678)
-    - Session status
-    - Fraud score
-    - Device information
-    - Timestamps
+    **Authentication:** Requires JWT with `ussd:sessions:read` scope
+    **Rate Limit:** 100 requests per minute
     
     **Security:**
     - MSISDN is always masked
-    - Requires valid application ID
-    - Enforces RLS policies
+    - Enforces RLS policies via token.application_id
+    - Returns complete session state
     """
-    session = await uow.sessions.get_by_id(session_id, x_application_id)
+    session = await uow.sessions.get_by_id(session_id, token.application_id)
     
     if not session:
         raise HTTPException(
@@ -943,31 +872,41 @@ async def get_session(
     response_model=list[SessionHistoryDTO],
     summary="Get Session History",
     description="Get audit trail of session interactions",
-    responses={
-        200: {"description": "Session history retrieved"},
-    }
+    dependencies=[
+        Depends(require_scope("ussd:sessions:read")),
+    ],
 )
+@with_rate_limit(requests=50, window=60)
 async def get_session_history(
     session_id: UUID,
-    x_application_id: UUID = Header(..., description="Application ID for RLS"),
+    token: TokenPayload = Depends(RequireAuth),
     limit: int = 100,
     uow: UnitOfWork = Depends(get_unit_of_work),
 ):
     """
     Get session interaction history (audit trail).
     
-    Returns the complete audit trail of session interactions:
-    - Menu transitions
-    - User inputs (PINs masked)
-    - System responses
-    - Processing times
-    - Timestamps
+    **Authentication:** Requires JWT with `ussd:sessions:read` scope
+    **Rate Limit:** 50 requests per minute
     
     **Security:**
+    - Verifies session belongs to the application
     - PIN inputs are masked
-    - Requires valid application ID
-    - Limited to 100 entries by default
+    - Complete audit trail for compliance
+    
+    **Compliance:**
+    - SOC 2: Complete audit trail
+    - PCI DSS: Access logging
+    - GDPR: Data retention policies
     """
+    # Verify session belongs to this application
+    session = await uow.sessions.get_by_id(session_id, token.application_id)
+    if not session:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"error": "SESSION_NOT_FOUND"},
+        )
+    
     history = await uow.session_history.get_by_session(session_id, limit)
     
     return [
@@ -991,15 +930,15 @@ async def get_session_history(
     "/{session_id}/events",
     response_model=list[SessionEventDTO],
     summary="Get Security Events",
-    description="Get security events for session (SIEM integration)",
-    responses={
-        200: {"description": "Security events retrieved"},
-        400: {"description": "Invalid severity filter"},
-    }
+    description="Get security events for session",
+    dependencies=[
+        Depends(require_scope("ussd:sessions:read")),
+    ],
 )
+@with_rate_limit(requests=50, window=60)
 async def get_session_events(
     session_id: UUID,
-    x_application_id: UUID = Header(..., description="Application ID for RLS"),
+    token: TokenPayload = Depends(RequireAuth),
     severity: Optional[str] = None,
     limit: int = 100,
     uow: UnitOfWork = Depends(get_unit_of_work),
@@ -1007,24 +946,29 @@ async def get_session_events(
     """
     Get security events for session (SIEM integration).
     
-    Returns security events for monitoring and SIEM integration:
-    - PIN failures
-    - Fraud detection
-    - Suspicious activity
-    - Session anomalies
+    **Authentication:** Requires JWT with `ussd:sessions:read` scope
+    **Rate Limit:** 50 requests per minute
     
     **Severity Levels:**
-    - LOW: Informational events
-    - MEDIUM: Warning events
-    - HIGH: Critical security events
+    - LOW: Informational
+    - MEDIUM: Warning
+    - HIGH: Critical
     - CRITICAL: Immediate action required
     
     **Integration:**
-    - Compatible with SIEM systems
-    - Supports filtering by severity
-    - Events are hashed for integrity
+    - Splunk
+    - ELK Stack
+    - Custom SIEM solutions
     """
     from ussd_ledger.domain.ussd.enums import EventSeverity
+    
+    # Verify session belongs to this application
+    session = await uow.sessions.get_by_id(session_id, token.application_id)
+    if not session:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"error": "SESSION_NOT_FOUND"},
+        )
     
     event_severity = None
     if severity:
@@ -1033,7 +977,7 @@ async def get_session_events(
         except ValueError:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Invalid severity: {severity}. Valid values: LOW, MEDIUM, HIGH, CRITICAL",
+                detail=f"Invalid severity: {severity}. Valid: LOW, MEDIUM, HIGH, CRITICAL",
             )
     
     events = await uow.session_events.get_by_session(session_id, event_severity, limit)
@@ -1050,3 +994,38 @@ async def get_session_events(
         )
         for event in events
     ]
+
+
+# =============================================================================
+# Migration Guide
+# =============================================================================
+"""
+MIGRATION GUIDE: Original ussd.py -> ussd_secured.py
+
+1. Replace imports in main.py:
+   FROM: from ussd_ledger.interfaces.api.routes import ussd
+   TO:   from ussd_ledger.interfaces.api.routes import ussd_secured as ussd
+
+2. Update JWT scope requirements:
+   - ussd:sessions:create - Create sessions
+   - ussd:sessions:read - Read session data
+   - ussd:sessions:write - Process input, navigate, terminate
+   - ussd:sessions:admin - Flag suspicious, admin operations
+   - ussd:pin:verify - PIN verification
+
+3. Client applications need to:
+   - Include Authorization: Bearer <token> header
+   - Remove X-Application-ID header (now from JWT)
+   - Handle 429 status for rate limiting
+   - Handle 401/403 for auth failures
+
+4. Backward compatibility:
+   - Original ussd.py remains for gradual migration
+   - Both can be mounted at different prefixes during transition
+
+5. Enterprise features available:
+   - JWT authentication
+   - Rate limiting per endpoint
+   - Enhanced audit logging
+   - Scope-based authorization
+"""

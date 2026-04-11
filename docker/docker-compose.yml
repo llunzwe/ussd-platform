@@ -16,9 +16,8 @@ services:
       PGDATA: /var/lib/postgresql/data/pgdata
     volumes:
       - postgres_data:/var/lib/postgresql/data
-      - ../packages/ledger-schema/src/ussd_ledger_schema/migrations:/docker-entrypoint-initdb.d:ro
     ports:
-      - "${DB_PORT:-5432}:5432"
+      - "5434:5432"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-ussd}"]
       interval: 10s
@@ -81,9 +80,7 @@ services:
         condition: service_healthy
     networks:
       - ussd-network
-    profiles:
-      - migrate
-      - setup
+    restart: on-failure:3
 
   # USSD Kernel Application
   kernel:
@@ -129,8 +126,8 @@ services:
       retries: 3
       start_period: 10s
     depends_on:
-      postgres:
-        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
       redis:
         condition: service_healthy
     networks:

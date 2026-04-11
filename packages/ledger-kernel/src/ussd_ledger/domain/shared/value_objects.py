@@ -1,8 +1,8 @@
 """
 ================================================================================
 MODULE: shared.value_objects
-PURPOSE: Domain value objects for the USSD ledger. Implements Money, Hash,
-         PhoneNumber, MerkleProof, and Period value objects with validation,
+PURPOSE: Domain value objects for the USSD ledger. Implements Money,
+         PhoneNumber, and Period value objects with validation,
          immutability, and comprehensive business rules.
 SCOPE: ISO 27001 (A.8.1, A.12.4), PCI DSS 4.0 (Req 3, 4), SOC 2 Type II
 AUTHOR: USSD Platform Team
@@ -274,45 +274,6 @@ class PhoneNumber:
     def __repr__(self) -> str:
         """Detailed representation."""
         return f"PhoneNumber(e164='{self.e164_format}', region='{self.region}')"
-
-
-@dataclass(frozen=True)
-class MerkleProof:
-    """Merkle tree inclusion proof."""
-    
-    root_hash: str
-    leaf_hash: str
-    proof_path: List[str]
-    leaf_index: int
-    total_leaves: int
-    
-    def verify(self) -> bool:
-        """Verify inclusion proof."""
-        current_hash = self.leaf_hash
-        
-        for sibling_hash in self.proof_path:
-            # Determine order based on index
-            if self.leaf_index % 2 == 0:
-                # Current is left, sibling is right
-                combined = bytes.fromhex(current_hash) + bytes.fromhex(sibling_hash)
-            else:
-                # Sibling is left, current is right
-                combined = bytes.fromhex(sibling_hash) + bytes.fromhex(current_hash)
-            
-            current_hash = hashlib.sha256(combined).hexdigest()
-            self.leaf_index //= 2
-        
-        return current_hash == self.root_hash
-    
-    def to_dict(self) -> Dict[str, Any]:
-        """Convert to dictionary."""
-        return {
-            "root_hash": self.root_hash,
-            "leaf_hash": self.leaf_hash,
-            "proof_path": self.proof_path,
-            "leaf_index": self.leaf_index,
-            "total_leaves": self.total_leaves,
-        }
 
 
 @dataclass(frozen=True)

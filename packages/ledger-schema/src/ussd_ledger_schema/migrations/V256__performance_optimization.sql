@@ -677,7 +677,7 @@ ON CONFLICT (cache_name) DO NOTHING;
 -- =============================================================================
 
 CREATE TABLE IF NOT EXISTS performance.performance_alerts (
-    alert_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    alert_id UUID DEFAULT gen_random_uuid(),
     alert_timestamp TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     
     -- Alert classification
@@ -701,6 +701,8 @@ CREATE TABLE IF NOT EXISTS performance.performance_alerts (
     resolved BOOLEAN DEFAULT FALSE,
     resolved_at TIMESTAMPTZ,
     resolution_notes TEXT
+    -- Primary key includes partitioning column for TimescaleDB
+    PRIMARY KEY (alert_id, alert_timestamp)
 );
 
 SELECT create_hypertable('performance.performance_alerts', 'alert_timestamp', 

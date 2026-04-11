@@ -1,78 +1,43 @@
-"""Domain exceptions."""
+"""Domain exceptions for the USSD platform.
 
-from .account import (
-    AccountError,
-    AccountNotEmpty,
-    AccountNotFound,
-    DuplicateAccountError,
-    InsufficientBalanceError,
-    InvalidStatusTransition,
+All custom exceptions inherit from DomainException for consistent
+error handling across the application.
+"""
+
+from ussd_ledger.domain.exceptions.base import (
+    DomainException,
+    DomainError,
+    ValidationError,
+    NotFoundError,
+    ConflictError,
+    UnauthorizedError,
+    ForbiddenError,
 )
-from .base import DomainError, ValidationError
-from .transaction import (
-    DuplicateTransactionError,
-    IdempotencyError,
-    InvalidTransactionError,
-    TransactionAlreadyConfirmed,
-    TransactionError,
-    TransactionNotFound,
-)
-from .ussd import (
-    CircuitBreakerOpen,
-    DeviceBlacklisted,
-    EncryptionError,
-    FraudDetectedException,
-    InvalidMenuState,
-    InvalidSessionState,
-    MaxSessionsExceeded,
-    PinLocked,
-    PinVerificationFailed,
-    SessionAlreadyExists,
-    SessionExpiredException,
-    SessionNotFound,
-    ShortcodeInactive,
-    ShortcodeNotFound,
-    SimSwapDetectedException,
-    TransactionNotAllowed,
+from ussd_ledger.domain.exceptions.ussd import (
     UssdException,
-    VelocityLimitExceeded,
+    SessionNotFound,
+    InvalidSessionState,
+    SessionExpiredException,
+    InvalidMenuState,
+    PinVerificationFailed,
+    PinLocked,
 )
 
 __all__ = [
     # Base
+    "DomainException",
     "DomainError",
     "ValidationError",
-    # Account
-    "AccountError",
-    "AccountNotFound",
-    "DuplicateAccountError",
-    "InvalidStatusTransition",
-    "AccountNotEmpty",
-    "InsufficientBalanceError",
-    # Transaction
-    "TransactionError",
-    "TransactionNotFound",
-    "DuplicateTransactionError",
-    "InvalidTransactionError",
-    "TransactionAlreadyConfirmed",
-    "IdempotencyError",
+    "NotFoundError",
+    "ConflictError",
+    "UnauthorizedError",
+    "ForbiddenError",
     # USSD
     "UssdException",
     "SessionNotFound",
-    "SessionExpiredException",
     "InvalidSessionState",
-    "MaxSessionsExceeded",
+    "SessionExpiredException",
+    "InvalidMenuState",
     "PinVerificationFailed",
     "PinLocked",
-    "InvalidMenuState",
-    "TransactionNotAllowed",
-    "FraudDetectedException",
-    "SimSwapDetectedException",
-    "DeviceBlacklisted",
-    "VelocityLimitExceeded",
-    "ShortcodeNotFound",
-    "ShortcodeInactive",
-    "CircuitBreakerOpen",
-    "EncryptionError",
-    "SessionAlreadyExists",
 ]

@@ -167,10 +167,6 @@ class AuditEvent:
     fraud_flags: List[str] = field(default_factory=list)
     compliance_flags: List[str] = field(default_factory=list)
     
-    # Integrity
-    previous_hash: Optional[str] = None  # Hash chain for tamper detection
-    signature: Optional[str] = None  # Cryptographic signature
-    
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary for serialization."""
         data = asdict(self)
@@ -183,24 +179,6 @@ class AuditEvent:
         data['application_id'] = str(self.application_id) if self.application_id else None
         data['timestamp'] = self.timestamp.isoformat()
         return data
-    
-    def compute_hash(self) -> str:
-        """Compute hash of event data for integrity verification."""
-        data = self.to_dict()
-        # Exclude signature from hash
-        data.pop('signature', None)
-        canonical = json.dumps(data, sort_keys=True, separators=(',', ':'))
-        return hashlib.sha256(canonical.encode()).hexdigest()
-    
-    def sign(self, secret_key: str) -> None:
-        """Sign the event with a secret key."""
-        import hmac
-        event_hash = self.compute_hash()
-        self.signature = hmac.new(
-            secret_key.encode(),
-            event_hash.encode(),
-            hashlib.sha256,
-        ).hexdigest()
 
 
 class AuditLogger:
@@ -211,11 +189,10 @@ class AuditLogger:
     - Async batch processing
     - PostgreSQL persistence
     - Structured JSON logging
-    - Hash chain integrity
     
     Example:
         ```python
-        audit_logger = AuditLogger(db_pool, signing_key="secret")
+        audit_logger = AuditLogger(db_pool)
         
         await audit_logger.log(
             event_type=AuditEventType.LOGIN_SUCCESS,
@@ -229,7 +206,6 @@ class AuditLogger:
     def __init__(
         self,
         db_pool: Optional[Any] = None,
-        signing_key: Optional[str] = None,
         batch_size: int = 100,
         flush_interval: float = 5.0,
     ):
@@ -238,18 +214,15 @@ class AuditLogger:
         
         Args:
             db_pool: PostgreSQL connection pool
-            signing_key: Key for HMAC signing
             batch_size: Events to batch before flush
             flush_interval: Seconds between forced flushes
         """
         self.db_pool = db_pool
-        self.signing_key = signing_key
         self.batch_size = batch_size
         self.flush_interval = flush_interval
         
         self._buffer: List[AuditEvent] = []
         self._last_flush = time.time()
-        self._last_hash: Optional[str] = None
         self._logger = logging.getLogger("audit")
         
         # Initialize logger
@@ -301,16 +274,8 @@ class AuditLogger:
             target_id=target_id,
             action=action,
             action_status=action_status,
-            previous_hash=self._last_hash,
             **kwargs
         )
-        
-        # Sign event
-        if self.signing_key:
-            event.sign(self.signing_key)
-        
-        # Update hash chain
-        self._last_hash = event.compute_hash()
         
         # Add to buffer
         self._buffer.append(event)

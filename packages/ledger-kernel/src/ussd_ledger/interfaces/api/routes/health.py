@@ -32,7 +32,7 @@ from pydantic import BaseModel
 
 from ussd_ledger.interfaces.api.dependencies import Container, get_container
 
-router = APIRouter()
+router = APIRouter(tags=["Health"])
 
 
 class HealthResponse(BaseModel):

@@ -435,3 +435,54 @@ class TimeoutError(DomainError):
         if "code" in data:
             instance.code = data["code"]
         return instance
+
+
+class UnauthorizedError(DomainError):
+    """Unauthorized access."""
+    
+    def __init__(
+        self,
+        message: str = "Unauthorized",
+        details: Optional[Dict[str, Any]] = None,
+    ):
+        super().__init__(message, "UNAUTHORIZED", details)
+    
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> "UnauthorizedError":
+        """Create UnauthorizedError from dictionary."""
+        if not isinstance(data, dict):
+            raise TypeError(f"Expected dict, got {type(data).__name__}")
+        
+        instance = cls(
+            message=data.get("message", "Unauthorized"),
+            details=data.get("details", {}),
+        )
+        if "code" in data:
+            instance.code = data["code"]
+        return instance
+
+
+class ForbiddenError(DomainError):
+    """Forbidden access."""
+    
+    def __init__(
+        self,
+        message: str = "Forbidden",
+        details: Optional[Dict[str, Any]] = None,
+    ):
+        super().__init__(message, "FORBIDDEN", details)
+    
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> "ForbiddenError":
+        """Create ForbiddenError from dictionary."""
+        if not isinstance(data, dict):
+            raise TypeError(f"Expected dict, got {type(data).__name__}")
+        
+        instance = cls(
+            message=data.get("message", "Forbidden"),
+            details=data.get("details", {}),
+        )
+        if "code" in data:
+            instance.code = data["code"]
+        return instance
+        return instance

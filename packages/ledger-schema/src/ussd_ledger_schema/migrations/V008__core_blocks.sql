@@ -260,7 +260,7 @@ DROP TRIGGER IF EXISTS trg_blocks_prevent_truncate ON core.blocks;
 CREATE TRIGGER trg_blocks_prevent_truncate
     BEFORE TRUNCATE ON core.blocks
     FOR EACH STATEMENT
-    EXECUTE FUNCTION core.prevent_blocks_truncate();
+    EXECUTE FUNCTION core.prevent_truncate();
 
 -- =============================================================================
 -- HASH COMPUTATION TRIGGER

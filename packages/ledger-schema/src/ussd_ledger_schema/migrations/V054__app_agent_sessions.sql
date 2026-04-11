@@ -217,6 +217,7 @@ ALTER TABLE app.agent_sessions FORCE ROW LEVEL SECURITY;
 -- NOTE: Simplified to avoid forward dependency on permission functions.
 -- Full permission-based access control will be added in V125 when permission
 -- system is fully implemented.
+DROP POLICY IF EXISTS agent_sessions_select_policy ON app.agent_sessions;
 CREATE POLICY agent_sessions_select_policy ON app.agent_sessions
     FOR SELECT
     USING (
@@ -234,6 +235,7 @@ CREATE POLICY agent_sessions_select_policy ON app.agent_sessions
     );
 
 -- Policy: Users can only create sessions for themselves
+DROP POLICY IF EXISTS agent_sessions_insert_policy ON app.agent_sessions;
 CREATE POLICY agent_sessions_insert_policy ON app.agent_sessions
     FOR INSERT
     WITH CHECK (
@@ -241,6 +243,7 @@ CREATE POLICY agent_sessions_insert_policy ON app.agent_sessions
     );
 
 -- Policy: Users can only update their own active sessions
+DROP POLICY IF EXISTS agent_sessions_update_policy ON app.agent_sessions;
 CREATE POLICY agent_sessions_update_policy ON app.agent_sessions
     FOR UPDATE
     USING (
@@ -249,6 +252,7 @@ CREATE POLICY agent_sessions_update_policy ON app.agent_sessions
     );
 
 -- Policy: Soft delete only
+DROP POLICY IF EXISTS agent_sessions_delete_policy ON app.agent_sessions;
 CREATE POLICY agent_sessions_delete_policy ON app.agent_sessions
     FOR DELETE
     USING (FALSE);

@@ -54,7 +54,7 @@ from ussd_ledger.interfaces.api.dependencies import Container, get_container
 from ussd_ledger.interfaces.api.middleware.auth import RequireAuth
 from ussd_ledger.interfaces.api.middleware.rate_limit import RateLimiter, get_default_limiter
 
-router = APIRouter()
+router = APIRouter(tags=["Authentication"])
 
 # Rate limiter for auth endpoints (10 requests per minute)
 _auth_limiter = get_default_limiter()

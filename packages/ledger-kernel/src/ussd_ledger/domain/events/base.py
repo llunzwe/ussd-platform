@@ -382,41 +382,13 @@ def _register_event_types():
     automatic registration via __init_subclass__.
     """
     try:
-        # Account events
-        from .account import (
-            AccountActivated,
-            AccountClosed,
-            AccountCreated,
-            AccountFrozen,
-            AccountUnfrozen,
-            BalanceUpdated,
-            KycVerified,
-        )
-        
-        # Transaction events
-        from .transaction import (
-            HashChainVerificationFailed,
-            HashChainVerified,
-            TransactionConfirmed,
-            TransactionCreated,
-            TransactionFailed,
-            TransactionReversed,
-            TransactionSubmitted,
-        )
-        
         # USSD events
         from .ussd import (
-            PinLocked,
-            PinVerificationFailed,
             SessionCompleted,
             SessionCreated,
             SessionExpired,
-            SessionFinalized,
-            SessionFraudDetected,
             SessionInputReceived,
-            SessionNavigated,
             SessionTerminated,
-            SimSwapDetected,
         )
         
     except ImportError:

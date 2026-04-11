@@ -26,7 +26,7 @@ from ussd_ledger.domain.services.pin_service import (
 )
 from ussd_ledger.infrastructure.observability.audit_logger import get_audit_logger
 from ussd_ledger.infrastructure.persistence.cache.redis_cache import RedisCache
-from ussd_ledger.interfaces.api.dependencies import Container, get_container, get_current_user
+from ussd_ledger.interfaces.api.dependencies import Container, get_container
 from ussd_ledger.interfaces.api.middleware.auth import RequireAuth
 from ussd_ledger.interfaces.api.middleware.rate_limit import get_default_limiter
 

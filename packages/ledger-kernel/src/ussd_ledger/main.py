@@ -1,5 +1,4 @@
 """
-================================================================================
 MAIN APPLICATION: USSD Kernel Engine
 PURPOSE: Enterprise-grade USSD middleware platform with AI enhancements
 VERSION: 2.0.0
@@ -10,10 +9,8 @@ FEATURES:
 - AI-powered natural language understanding
 - State machine orchestration engine
 - Multi-channel support (USSD, Voice, WhatsApp, SMS)
-- Real-time fraud detection
 - Predictive analytics and personalization
 - Enterprise security and compliance
-================================================================================
 """
 
 import logging
@@ -28,34 +25,28 @@ from fastapi.responses import JSONResponse
 from ussd_ledger.config import get_settings
 from ussd_ledger.interfaces.api.dependencies import Container, set_container
 
-# Import all route modules
+# Import all route modules (non-financial)
 from ussd_ledger.interfaces.api.routes import (
-    accounts,
     ai,
     applications,
     audit,
     auth,
-    batch,
     compliance,
     feature_flags,
-    financial,
     gdpr,
     health,
-    ledger,
-    merchant,
-    pending_transactions,
+    messaging,
     pin,
     routing,
+    sessions_debug,
     sox,
-    transactions,
     ussd,
     webhooks,
 )
 
-# Import enterprise-grade components
+# Import enterprise-grade components (non-financial)
 from ussd_ledger.domain.state_machine.engine import StateMachineEngine
 from ussd_ledger.ai.middleware.nlu_engine import NLUEngine
-from ussd_ledger.ai.middleware.fraud_detector import FraudDetectionEngine
 from ussd_ledger.ai.middleware.predictive_engine import PredictiveEngine
 from ussd_ledger.infrastructure.channels.orchestrator import ChannelOrchestrator
 
@@ -63,7 +54,6 @@ from ussd_ledger.infrastructure.channels.orchestrator import ChannelOrchestrator
 container = Container()
 state_machine_engine: StateMachineEngine = None
 nlu_engine: NLUEngine = None
-fraud_engine: FraudDetectionEngine = None
 predictive_engine: PredictiveEngine = None
 channel_orchestrator: ChannelOrchestrator = None
 
@@ -77,10 +67,10 @@ async def lifespan(app: FastAPI) -> AsyncGenerator:
     - Database connection pool
     - Redis cache and session store
     - State machine engine for USSD flows
-    - AI/ML middleware (NLU, fraud detection, predictive analytics)
+    - AI/ML middleware (NLU, predictive analytics)
     - Multi-channel orchestrator
     """
-    global state_machine_engine, nlu_engine, fraud_engine, predictive_engine, channel_orchestrator
+    global state_machine_engine, nlu_engine, predictive_engine, channel_orchestrator
     
     settings = get_settings()
     logger = logging.getLogger(__name__)
@@ -103,6 +93,25 @@ async def lifespan(app: FastAPI) -> AsyncGenerator:
             }
         )
         logger.info("✅ Database connected")
+        
+        # Validate schema version (fail fast on mismatch)
+        try:
+            from ussd_ledger.infrastructure.database.schema_validator import (
+                validate_schema_or_fail, SchemaVersionError
+            )
+            await validate_schema_or_fail(container.db_pool)
+        except SchemaVersionError as e:
+            logger.error(f"❌ Schema validation failed: {e}")
+            logger.error("Database schema is incompatible with application version.")
+            logger.error("Run migrations: docker-compose --profile migrate up migrate")
+            await container.db_pool.close()
+            container.db_pool = None
+            raise RuntimeError(f"Schema version mismatch: {e}") from e
+        except ImportError as e:
+            logger.warning(f"⚠️  Schema validator not available: {e}")
+        except Exception as e:
+            logger.warning(f"⚠️  Schema validation skipped: {e}")
+        
     except Exception as e:
         logger.warning(f"⚠️  Database not available: {e}")
         container.db_pool = None
@@ -125,8 +134,8 @@ async def lifespan(app: FastAPI) -> AsyncGenerator:
             # State Machine Engine
             state_machine_engine = StateMachineEngine(
                 redis_client=container.redis,
-                metrics_collector=None,  # TODO: Add metrics collector
-                ai_middleware=None  # Will be set after NLU init
+                metrics_collector=None,
+                ai_middleware=None
             )
             logger.info("✅ State Machine Engine initialized")
             
@@ -142,16 +151,6 @@ async def lifespan(app: FastAPI) -> AsyncGenerator:
             
             # Connect NLU to State Machine
             state_machine_engine.ai = nlu_engine
-            
-            # Fraud Detection Engine
-            fraud_engine = FraudDetectionEngine(
-                redis_client=container.redis,
-                high_risk_threshold=0.7,
-                medium_risk_threshold=0.4,
-                velocity_window_minutes=10,
-                max_transactions_per_window=5
-            )
-            logger.info("✅ Fraud Detection Engine initialized")
             
             # Predictive Engine
             predictive_engine = PredictiveEngine(
@@ -229,7 +228,6 @@ def create_app() -> FastAPI:
         - AI-powered natural language understanding
         - State machine orchestration engine
         - Multi-channel support (USSD, Voice, WhatsApp, SMS)
-        - Real-time fraud detection
         - Predictive analytics and personalization
         
         ## Authentication
@@ -255,50 +253,43 @@ def create_app() -> FastAPI:
     # ==========================================================================
     
     # Health check (no version prefix)
-    app.include_router(health.router, tags=["health"])
+    app.include_router(health.router)
     
     # Authentication
-    app.include_router(auth.router, prefix="/v1/auth", tags=["authentication"])
-    
-    # Accounts API
-    app.include_router(accounts.router, prefix="/v1/accounts", tags=["accounts"])
-    
-    # Ledger & Transactions
-    app.include_router(ledger.router, prefix="/v1/ledger", tags=["ledger"])
-    app.include_router(transactions.router, prefix="/v1/transactions", tags=["transactions"])
-    app.include_router(pending_transactions.router, prefix="/v1/pending-transactions", tags=["pending-transactions"])
+    app.include_router(auth.router, prefix="/v1/auth")
     
     # USSD Sessions
-    app.include_router(ussd.router, prefix="/v1/sessions", tags=["ussd"])
+    app.include_router(ussd.router, prefix="/v1/sessions")
     
     # Webhooks
-    app.include_router(webhooks.router, prefix="/v1/webhook", tags=["webhooks"])
+    app.include_router(webhooks.router, prefix="/v1/webhook")
     
     # Application & Routing Management
-    app.include_router(applications.router, prefix="/v1/applications", tags=["applications"])
-    app.include_router(routing.router, prefix="/v1/routing", tags=["routing"])
+    app.include_router(applications.router, prefix="/v1/applications")
+    app.include_router(routing.router, prefix="/v1/routing")
+    
+    # Session Debug & Support Tools
+    app.include_router(sessions_debug.router, prefix="/v1")
+    
+    # Multi-channel Messaging (SMS, WhatsApp)
+    app.include_router(messaging.router)
     
     # AI/ML
-    app.include_router(ai.router, prefix="/v1/ai", tags=["ai-ml"])
+    app.include_router(ai.router, prefix="/v1/ai")
     
     # Audit & Compliance
-    app.include_router(audit.router, prefix="/v1/audit", tags=["audit"])
-    app.include_router(compliance.router, prefix="/v1/compliance", tags=["compliance"])
-    app.include_router(financial.router, prefix="/v1/financial", tags=["financial"])
-    app.include_router(batch.router, prefix="/v1/batch", tags=["batch"])
+    app.include_router(audit.router, prefix="/v1/audit")
+    app.include_router(compliance.router, prefix="/v1/compliance")
     
     # Feature flags
-    app.include_router(feature_flags.router, prefix="/v1/feature-flags", tags=["feature-flags"])
+    app.include_router(feature_flags.router, prefix="/v1/feature-flags")
     
     # PIN Management
-    app.include_router(pin.router, prefix="/v1/pin", tags=["pin"])
+    app.include_router(pin.router, prefix="/v1/pin")
     
     # Compliance (GDPR, SOX)
-    app.include_router(gdpr.router, prefix="/v1/gdpr", tags=["gdpr"])
-    app.include_router(sox.router, prefix="/v1/sox", tags=["sox"])
-    
-    # Merchants
-    app.include_router(merchant.router, prefix="/v1/merchants", tags=["merchants"])
+    app.include_router(gdpr.router, prefix="/v1/gdpr")
+    app.include_router(sox.router, prefix="/v1/sox")
     
     # ==========================================================================
     # ENTERPRISE API ENDPOINTS (New in v2.0)
@@ -359,33 +350,6 @@ def create_app() -> FastAPI:
                 "processing_time_ms": result.processing_time_ms
             }
         return JSONResponse(status_code=503, content={"error": "NLU engine not available"})
-    
-    @app.post("/v1/ai/fraud/assess", tags=["ai-fraud"])
-    async def assess_fraud(request: dict):
-        """Assess fraud risk for a transaction."""
-        if fraud_engine:
-            result = await fraud_engine.assess_transaction_risk(
-                session_id=request.get("session_id"),
-                user_id=request.get("user_id"),
-                transaction_data=request.get("transaction_data", {}),
-                session_context=request.get("session_context", {})
-            )
-            return {
-                "risk_score": result.overall_risk_score,
-                "risk_level": result.risk_level.value,
-                "requires_2fa": result.requires_2fa,
-                "block_transaction": result.block_transaction,
-                "risk_factors": [
-                    {
-                        "type": f.fraud_type.value,
-                        "description": f.description,
-                        "score": f.score
-                    }
-                    for f in result.risk_factors
-                ],
-                "recommended_action": result.recommended_action
-            }
-        return JSONResponse(status_code=503, content={"error": "Fraud engine not available"})
     
     @app.post("/v1/ai/predict/menu", tags=["ai-predictive"])
     async def predict_menu_order(request: dict):
@@ -468,7 +432,6 @@ def create_app() -> FastAPI:
                 "redis": "connected" if container.redis else "disconnected",
                 "state_machine": "initialized" if state_machine_engine else "unavailable",
                 "nlu_engine": "initialized" if nlu_engine else "unavailable",
-                "fraud_engine": "initialized" if fraud_engine else "unavailable",
                 "predictive_engine": "initialized" if predictive_engine else "unavailable",
                 "channel_orchestrator": "initialized" if channel_orchestrator else "unavailable",
             },
